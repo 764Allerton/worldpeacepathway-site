@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>World Peace Pathway · Goggles scenes</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #070d22; color: #f4efe4; font-family: Georgia, "Times New Roman", serif; }
+  body { overflow: hidden; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #menu { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; text-align: center; padding: 24px; box-sizing: border-box;
+    background: radial-gradient(ellipse at 50% 30%, #14204a 0%, #070d22 70%); }
+  #menu h1 { font-weight: normal; letter-spacing: 0.04em; font-size: 40px; margin: 0; color: #f1d38a; }
+  #menu p { margin: 0; font-size: 22px; color: #d9d3c5; max-width: 720px; line-height: 1.4; }
+  .choices { display: flex; gap: 28px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+  button.scene { width: 300px; min-height: 150px; border-radius: 22px; border: 2px solid #d8b46a; background: rgba(255,255,255,0.04); color: #f7f1e4; font-family: inherit; font-size: 34px; cursor: pointer; }
+  button.scene small { display: block; font-size: 18px; color: #cfc6b2; margin-top: 8px; }
+  button.scene:focus, button.scene:hover { background: rgba(216,180,106,0.18); outline: none; }
+  #status { min-height: 30px; font-size: 20px; color: #f1d38a; }
+  #back { display: none; position: fixed; left: 18px; bottom: 18px; z-index: 5; font-family: inherit; font-size: 18px; padding: 10px 18px; border-radius: 12px; border: 1px solid #d8b46a; background: rgba(7,13,34,0.75); color: #f7f1e4; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="menu">
+  <h1>World Peace Pathway</h1>
+  <p>Choose a scene for your guided meditation.</p>
+  <div class="choices">
+    <button class="scene" id="btn-wind">Wind<small>Autumn forest</small></button>
+    <button class="scene" id="btn-ocean">Ocean<small>Calm sunset beach</small></button>
+  </div>
+  <div id="status"></div>
+</div>
+<button id="back">Back to scenes</button>
+<script type="module">
+import * as THREE from './vendor/three.module.js';
+
+const SCENES = {
+  wind: {
+    src: './scenes/wind-valje-forest-sweden-360.mp4',
+    credit: 'Video: Relaxing Sounds & Video',
+    kind: 'equirect360'
+  },
+  ocean: {
+    src: './scenes/ocean-texel-paal28-3d180.mp4',
+    credit: 'Video: Rossi Relaxation VR',
+    kind: 'fisheye180sbs'
+  }
+};
+
+// Credit timing, seconds from the start of the scene: fade in, hold, fade out, then gone.
+const FADE_IN = 2.0, HOLD = 3.0, FADE_OUT = 2.5;
+const CREDIT_END = FADE_IN + HOLD + FADE_OUT;
+
+const canvas = document.getElementById('view');
+const menu = document.getElementById('menu');
+const statusEl = document.getElementById('status');
+const backBtn = document.getElementById('back');
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.xr.enabled = true;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 2000);
+scene.add(camera);
+
+let video = null, texture = null, meshes = [], creditMesh = null, creditStart = null, current = null;
+let previewMode = false;
+
+function makeVideo(src) {
+  const v = document.createElement('video');
+  v.src = src;
+  v.loop = true;
+  v.muted = true;
+  v.playsInline = true;
+  v.preload = 'auto';
+  v.crossOrigin = 'anonymous';
+  v.setAttribute('muted', '');
+  v.setAttribute('playsinline', '');
+  return v;
+}
+
+function equirectSphere(tex) {
+  const geo = new THREE.SphereGeometry(500, 96, 64);
+  geo.scale(-1, 1, 1);
+  const mat = new THREE.MeshBasicMaterial({ map: tex });
+  return new THREE.Mesh(geo, mat);
+}
+
+// VR180 fisheye: each eye is a circular fisheye covering 180 degrees.
+// eye: 0 = left half of the side-by-side frame, 1 = right half.
+function fisheyeHemisphere(tex, eye) {
+  const rings = 72, segs = 128;
+  const pos = [], uv = [], idx = [];
+  // Measured on the source frame: each eye image is about 1268 px wide and 1390 px tall, centred in its half.
+  const halfW = 0.5;
+  const cx = eye * halfW + halfW / 2;
+  const cy = 0.5;
+  const rx = (1268 / 2) / 2560;
+  const ry = (1390 / 2) / 1440;
+  for (let i = 0; i <= rings; i++) {
+    const theta = (i / rings) * (Math.PI / 2); // 0 at centre, 90 deg at edge
+    const rho = theta / (Math.PI / 2);
+    for (let j = 0; j <= segs; j++) {
+      const phi = (j / segs) * Math.PI * 2;
+      const sx = Math.sin(theta) * Math.cos(phi);
+      const sy = Math.sin(theta) * Math.sin(phi);
+      const sz = -Math.cos(theta);
+      pos.push(sx * 500, sy * 500, sz * 500);
+      const ix = rho * Math.cos(phi);
+      const iy = rho * Math.sin(phi);
+      uv.push(cx + ix * rx, cy + iy * ry);
+    }
+  }
+  for (let i = 0; i < rings; i++) {
+    for (let j = 0; j < segs; j++) {
+      const a = i * (segs + 1) + j, b = a + segs + 1;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+  return new THREE.Mesh(geo, mat);
+}
+
+function creditPlane(text) {
+  const c = document.createElement('canvas');
+  c.width = 2048; c.height = 256;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  g.font = '104px Georgia, "Times New Roman", serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.shadowColor = 'rgba(0,0,0,0.85)';
+  g.shadowBlur = 34;
+  g.shadowColor = 'rgba(0,0,0,0.9)';
+  g.fillStyle = '#fff3d2';
+  g.fillText(text, c.width / 2, c.height / 2);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.325), new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+  m.position.set(0, -0.85, -3.2);
+  m.renderOrder = 10;
+  return m;
+}
+
+function creditOpacity(t) {
+  if (t < 0) return 0;
+  if (t < FADE_IN) return t / FADE_IN;
+  if (t < FADE_IN + HOLD) return 1;
+  if (t < CREDIT_END) return 1 - (t - FADE_IN - HOLD) / FADE_OUT;
+  return 0;
+}
+
+function clearScene() {
+  for (const m of meshes) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
+  meshes = [];
+  if (creditMesh) { camera.remove(creditMesh); creditMesh.material.map.dispose(); creditMesh.material.dispose(); creditMesh.geometry.dispose(); creditMesh = null; }
+  if (texture) { texture.dispose(); texture = null; }
+  if (video) { video.pause(); video.removeAttribute('src'); video.load(); video = null; }
+  creditStart = null;
+}
+
+function loadScene(name) {
+  clearScene();
+  current = name;
+  const s = SCENES[name];
+  video = makeVideo(s.src);
+  texture = new THREE.VideoTexture(video);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  if (s.kind === 'equirect360') {
+    const m = equirectSphere(texture);
+    scene.add(m); meshes.push(m);
+  } else {
+    const left = fisheyeHemisphere(texture, 0);
+    const right = fisheyeHemisphere(texture, 1);
+    left.layers.set(1);   // left eye only
+    right.layers.set(2);  // right eye only
+    scene.add(left); scene.add(right); meshes.push(left, right);
+  }
+  creditMesh = creditPlane(s.credit);
+  camera.add(creditMesh);
+  const v = video;
+  const markStart = () => { if (creditStart === null && v === video) creditStart = performance.now() / 1000; };
+  v.addEventListener('playing', markStart);
+  return v.play().then(markStart).catch(() => {});
+}
+
+function showMenu(msg) {
+  menu.classList.remove('hidden');
+  backBtn.style.display = 'none';
+  statusEl.textContent = msg || '';
+  clearScene();
+  current = null;
+}
+
+async function enterScene(name) {
+  statusEl.textContent = 'Loading…';
+  if (!navigator.xr) {
+    statusEl.textContent = 'This browser cannot show the three-dimensional scene. Open this page in the Meta Quest browser.';
+    return;
+  }
+  let supported = false;
+  try { supported = await navigator.xr.isSessionSupported('immersive-vr'); } catch (e) {}
+  if (!supported) {
+    statusEl.textContent = 'This browser cannot show the three-dimensional scene. Open this page in the Meta Quest browser.';
+    return;
+  }
+  const playPromise = loadScene(name);
+  try {
+    const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
+    await renderer.xr.setSession(session);
+    menu.classList.add('hidden');
+    session.addEventListener('end', () => showMenu(''));
+    await playPromise;
+    if (video && video.paused) { try { await video.play(); } catch (e) {} }
+  } catch (e) {
+    showMenu('The three-dimensional view did not start. Please choose the scene again.');
+  }
+}
+
+document.getElementById('btn-wind').addEventListener('click', () => enterScene('wind'));
+document.getElementById('btn-ocean').addEventListener('click', () => enterScene('ocean'));
+backBtn.addEventListener('click', () => showMenu(''));
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Review-only flat preview of the forward view (?preview=wind or ?preview=ocean). Not the goggles view.
+const params = new URLSearchParams(location.search);
+const preview = params.get('preview');
+if (preview && SCENES[preview]) {
+  previewMode = true;
+  menu.classList.add('hidden');
+  loadScene(preview).then(() => {
+    const yaw = parseFloat(params.get('yaw') || '0');
+    camera.rotation.order = 'YXZ';
+    camera.rotation.y = THREE.MathUtils.degToRad(-yaw);
+    camera.layers.enable(0);
+    if (params.get('eye') === 'right' && SCENES[preview].kind === 'fisheye180sbs') { camera.layers.disable(1); camera.layers.enable(2); } else { camera.layers.enable(1); }
+    const t = params.get('t');
+    if (t !== null && video) { video.pause(); video.currentTime = parseFloat(t); }
+  });
+}
+const creditAt = params.get('credit');
+
+renderer.setAnimationLoop(() => {
+  if (creditMesh) {
+    let t;
+    if (previewMode && creditAt !== null) t = parseFloat(creditAt);
+    else if (creditStart !== null) t = performance.now() / 1000 - creditStart;
+    else t = -1;
+    creditMesh.material.opacity = creditOpacity(t);
+    creditMesh.visible = creditMesh.material.opacity > 0.001;
+  }
+  renderer.render(scene, camera);
+});
+
+window.__wpj = { scene, camera, renderer, getVideo: () => video, getTexture: () => texture,
+  creditOpacity,
+  state: () => ({ current, xr: renderer.xr.isPresenting, videoTime: video ? video.currentTime : null, paused: video ? video.paused : null, credit: creditMesh ? creditMesh.material.opacity : null, creditStart })
+};
+</script>
+</body>
+</html>
