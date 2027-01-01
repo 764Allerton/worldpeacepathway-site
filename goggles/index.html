@@ -30,6 +30,7 @@
   <div class="choices">
     <button class="scene" id="btn-wind">Wind<small>Autumn forest</small></button>
     <button class="scene" id="btn-ocean">Ocean<small>Calm sunset beach</small></button>
+    <button class="scene" id="btn-stream">Mountain Stream<small>Dr. Zach's brook</small></button>
   </div>
   <div id="status"></div>
 </div>
@@ -47,8 +48,59 @@ const SCENES = {
     src: './scenes/ocean-texel-paal28-3d180.mp4',
     credit: 'Video: Rossi Relaxation VR',
     kind: 'fisheye180sbs'
+  },
+  stream: {
+    src: './scenes/mountain-stream-360.mp4?v=sound1',
+    credit: '',
+    kind: 'equirect360'
   }
 };
+
+// Ambient sound for each scene, started by the scene button press and looped.
+const SOUND_VERSION = 'sound1';
+const SOUNDS = {
+  wind: './audio/wind-forest.m4a',
+  ocean: './audio/ocean-waves.m4a',
+  stream: './audio/mountain-stream-brook.m4a'
+};
+const SOUND_VOLUME = 0.8;
+const soundPlayers = {};
+let currentSound = null;
+
+function stopSound() {
+  for (const k in soundPlayers) {
+    const a = soundPlayers[k];
+    try { a.pause(); a.currentTime = 0; } catch (e) {}
+  }
+  currentSound = null;
+}
+
+// Called directly inside the button click, so the browser treats it as a user gesture.
+function startSound(name) {
+  stopSound();
+  const src = SOUNDS[name];
+  if (!src) return;
+  let a = soundPlayers[name];
+  if (!a) {
+    a = new Audio(src + '?v=' + SOUND_VERSION);
+    a.loop = true;
+    a.preload = 'auto';
+    soundPlayers[name] = a;
+  }
+  a.loop = true;
+  a.volume = SOUND_VOLUME;
+  a.muted = false;
+  try { a.currentTime = 0; } catch (e) {}
+  currentSound = name;
+  const pr = a.play();
+  if (pr && pr.catch) pr.catch(() => {});
+}
+
+function resumeSound() {
+  if (!currentSound) return;
+  const a = soundPlayers[currentSound];
+  if (a && a.paused) { const pr = a.play(); if (pr && pr.catch) pr.catch(() => {}); }
+}
 
 // Credit timing, seconds from the start of the scene: fade in, hold, fade out, then gone.
 const FADE_IN = 2.0, HOLD = 3.0, FADE_OUT = 2.5;
@@ -189,8 +241,10 @@ function loadScene(name) {
     right.layers.set(2);  // right eye only
     scene.add(left); scene.add(right); meshes.push(left, right);
   }
-  creditMesh = creditPlane(s.credit);
-  camera.add(creditMesh);
+  if (s.credit) {
+    creditMesh = creditPlane(s.credit);
+    camera.add(creditMesh);
+  }
   const v = video;
   const markStart = () => { if (creditStart === null && v === video) creditStart = performance.now() / 1000; };
   v.addEventListener('playing', markStart);
@@ -198,6 +252,7 @@ function loadScene(name) {
 }
 
 function showMenu(msg) {
+  stopSound();
   menu.classList.remove('hidden');
   backBtn.style.display = 'none';
   statusEl.textContent = msg || '';
@@ -208,12 +263,14 @@ function showMenu(msg) {
 async function enterScene(name) {
   statusEl.textContent = 'Loading…';
   if (!navigator.xr) {
+    stopSound();
     statusEl.textContent = 'This browser cannot show the three-dimensional scene. Open this page in the Meta Quest browser.';
     return;
   }
   let supported = false;
   try { supported = await navigator.xr.isSessionSupported('immersive-vr'); } catch (e) {}
   if (!supported) {
+    stopSound();
     statusEl.textContent = 'This browser cannot show the three-dimensional scene. Open this page in the Meta Quest browser.';
     return;
   }
@@ -221,6 +278,7 @@ async function enterScene(name) {
   try {
     const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
     await renderer.xr.setSession(session);
+    resumeSound();
     menu.classList.add('hidden');
     session.addEventListener('end', () => showMenu(''));
     await playPromise;
@@ -230,9 +288,12 @@ async function enterScene(name) {
   }
 }
 
-document.getElementById('btn-wind').addEventListener('click', () => enterScene('wind'));
-document.getElementById('btn-ocean').addEventListener('click', () => enterScene('ocean'));
+for (const n of ['wind', 'ocean', 'stream']) {
+  document.getElementById('btn-' + n).addEventListener('click', () => { startSound(n); enterScene(n); });
+}
 backBtn.addEventListener('click', () => showMenu(''));
+// If the headset pauses audio while entering VR, start it again once the session is running.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeSound(); });
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -246,6 +307,7 @@ const preview = params.get('preview');
 if (preview && SCENES[preview]) {
   previewMode = true;
   menu.classList.add('hidden');
+  if (params.get('sound') === '1') startSound(preview);
   loadScene(preview).then(() => {
     const yaw = parseFloat(params.get('yaw') || '0');
     camera.rotation.order = 'YXZ';
@@ -272,7 +334,8 @@ renderer.setAnimationLoop(() => {
 
 window.__wpj = { scene, camera, renderer, getVideo: () => video, getTexture: () => texture,
   creditOpacity,
-  state: () => ({ current, xr: renderer.xr.isPresenting, videoTime: video ? video.currentTime : null, paused: video ? video.paused : null, credit: creditMesh ? creditMesh.material.opacity : null, creditStart })
+  getSound: () => currentSound ? soundPlayers[currentSound] : null,
+  state: () => ({ sound: currentSound, current, xr: renderer.xr.isPresenting, videoTime: video ? video.currentTime : null, paused: video ? video.paused : null, credit: creditMesh ? creditMesh.material.opacity : null, creditStart })
 };
 </script>
 </body>
