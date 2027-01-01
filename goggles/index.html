@@ -57,49 +57,182 @@ const SCENES = {
 };
 
 // Ambient sound for each scene, started by the scene button press and looped.
-const SOUND_VERSION = 'sound1';
+// sound2: played through the Web Audio API (AudioBufferSourceNode -> GainNode), which is resumed
+// when the immersive VR session starts, on visibility changes, on context state changes, and on a
+// controller trigger (select) or grip (squeeze) press inside the scene.
+// The HTML Audio element from sound1 is kept only as a fallback if Web Audio cannot be used.
+const SOUND_VERSION = 'sound2';
 const SOUNDS = {
   wind: './audio/wind-forest.m4a',
   ocean: './audio/ocean-waves.m4a',
   stream: './audio/mountain-stream-brook.m4a'
 };
 const SOUND_VOLUME = 0.8;
-const soundPlayers = {};
-let currentSound = null;
+const soundPlayers = {};      // fallback HTML Audio elements
+const soundData = {};         // fetched encoded files
+const soundBuffers = {};      // decoded AudioBuffers
+const soundDecoding = {};
+let audioCtx = null, soundGain = null;
+let wantedSound = null;       // scene whose sound should be playing, or null
+let webSource = null, webSourceName = null;
+let fallbackActive = false;
+let soundToken = 0;
 
-function stopSound() {
+function soundUrl(name) { return SOUNDS[name] + '?v=' + SOUND_VERSION; }
+
+function ensureContext() {
+  if (audioCtx) return audioCtx;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  try {
+    audioCtx = new AC();
+  } catch (e) { audioCtx = null; return null; }
+  soundGain = audioCtx.createGain();
+  soundGain.gain.value = SOUND_VOLUME;
+  soundGain.connect(audioCtx.destination);
+  audioCtx.addEventListener('statechange', () => {
+    if (wantedSound && audioCtx.state !== 'running' && audioCtx.state !== 'closed') {
+      const p = audioCtx.resume(); if (p && p.catch) p.catch(() => {});
+    }
+  });
+  return audioCtx;
+}
+
+function fetchSound(name) {
+  if (!soundData[name]) {
+    soundData[name] = fetch(soundUrl(name)).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); });
+    soundData[name].catch(() => { delete soundData[name]; });
+  }
+  return soundData[name];
+}
+
+function decodeSound(name) {
+  if (soundBuffers[name]) return Promise.resolve(soundBuffers[name]);
+  const ctx = ensureContext();
+  if (!ctx) return Promise.reject(new Error('no Web Audio'));
+  if (!soundDecoding[name]) {
+    soundDecoding[name] = fetchSound(name)
+      .then(buf => ctx.decodeAudioData(buf.slice(0)))
+      .then(decoded => { soundBuffers[name] = decoded; return decoded; });
+    soundDecoding[name].catch(() => { delete soundDecoding[name]; });
+  }
+  return soundDecoding[name];
+}
+
+// Prefetch at page load; decode too if the browser allows a context before any gesture.
+for (const n in SOUNDS) { fetchSound(n).catch(() => {}); }
+try { if (ensureContext()) { for (const n in SOUNDS) decodeSound(n).catch(() => {}); } } catch (e) {}
+
+function stopWebSource() {
+  if (webSource) {
+    try { webSource.onended = null; webSource.stop(); } catch (e) {}
+    try { webSource.disconnect(); } catch (e) {}
+  }
+  webSource = null; webSourceName = null;
+}
+
+function stopFallback() {
   for (const k in soundPlayers) {
     const a = soundPlayers[k];
     try { a.pause(); a.currentTime = 0; } catch (e) {}
   }
-  currentSound = null;
+  fallbackActive = false;
+}
+
+function stopSound() {
+  soundToken++;
+  wantedSound = null;
+  stopWebSource();
+  stopFallback();
+}
+
+function startWebSource(name) {
+  const ctx = audioCtx, buf = soundBuffers[name];
+  if (!ctx || !buf || wantedSound !== name) return false;
+  stopFallback();
+  if (webSource && webSourceName === name) return true;
+  stopWebSource();
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.loop = true;
+  src.connect(soundGain);
+  src.onended = () => {
+    if (webSource === src) { webSource = null; webSourceName = null; }
+    if (wantedSound === name && !fallbackActive) { try { startWebSource(name); } catch (e) {} }
+  };
+  src.start(0);
+  webSource = src; webSourceName = name;
+  return true;
+}
+
+function fallbackElement(name) {
+  let a = soundPlayers[name];
+  if (!a) {
+    a = new Audio(soundUrl(name));
+    a.loop = true;
+    a.preload = 'auto';
+    const revive = () => {
+      if (wantedSound === name && fallbackActive && a.paused) { const p = a.play(); if (p && p.catch) p.catch(() => {}); }
+    };
+    a.addEventListener('pause', revive);
+    a.addEventListener('suspend', revive);
+    soundPlayers[name] = a;
+  }
+  return a;
+}
+
+function startFallback(name) {
+  if (wantedSound !== name) return;
+  stopWebSource();
+  const a = fallbackElement(name);
+  for (const k in soundPlayers) { if (k !== name) { try { soundPlayers[k].pause(); } catch (e) {} } }
+  fallbackActive = true;
+  a.loop = true;
+  a.volume = SOUND_VOLUME;
+  a.muted = false;
+  const p = a.play(); if (p && p.catch) p.catch(() => {});
 }
 
 // Called directly inside the button click, so the browser treats it as a user gesture.
 function startSound(name) {
   stopSound();
-  const src = SOUNDS[name];
-  if (!src) return;
-  let a = soundPlayers[name];
-  if (!a) {
-    a = new Audio(src + '?v=' + SOUND_VERSION);
-    a.loop = true;
-    a.preload = 'auto';
-    soundPlayers[name] = a;
+  if (!SOUNDS[name]) return;
+  wantedSound = name;
+  const token = soundToken;
+  const ctx = ensureContext();
+  if (ctx && ctx.state !== 'running') { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); }
+  if (!ctx) {
+    // Unlock a fallback element inside the gesture, in case Web Audio is unavailable.
+    const a = fallbackElement(name);
+    startFallback(name);
+    return;
   }
-  a.loop = true;
-  a.volume = SOUND_VOLUME;
-  a.muted = false;
-  try { a.currentTime = 0; } catch (e) {}
-  currentSound = name;
-  const pr = a.play();
-  if (pr && pr.catch) pr.catch(() => {});
+  if (soundBuffers[name]) {
+    try { startWebSource(name); } catch (e) { startFallback(name); }
+    return;
+  }
+  decodeSound(name).then(() => {
+    if (token !== soundToken || wantedSound !== name) return;
+    try { startWebSource(name); } catch (e) { startFallback(name); }
+  }).catch(() => {
+    if (token !== soundToken || wantedSound !== name) return;
+    startFallback(name);
+  });
 }
 
+// Resume the context and make sure the wanted sound is playing. Safe to call any time.
 function resumeSound() {
-  if (!currentSound) return;
-  const a = soundPlayers[currentSound];
-  if (a && a.paused) { const pr = a.play(); if (pr && pr.catch) pr.catch(() => {}); }
+  if (!wantedSound) return;
+  const name = wantedSound;
+  if (fallbackActive) {
+    const a = soundPlayers[name];
+    if (a && a.paused) { const p = a.play(); if (p && p.catch) p.catch(() => {}); }
+    return;
+  }
+  const ctx = audioCtx;
+  if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); }
+  if (webSource && webSourceName === name) return;
+  if (soundBuffers[name]) { try { startWebSource(name); } catch (e) {} }
 }
 
 // Credit timing, seconds from the start of the scene: fade in, hold, fade out, then gone.
@@ -281,6 +414,9 @@ async function enterScene(name) {
     resumeSound();
     menu.classList.add('hidden');
     session.addEventListener('end', () => showMenu(''));
+    // Controller trigger (select) or grip (squeeze) inside the scene turns the sound back on if it went silent.
+    session.addEventListener('select', () => resumeSound());
+    session.addEventListener('squeeze', () => resumeSound());
     await playPromise;
     if (video && video.paused) { try { await video.play(); } catch (e) {} }
   } catch (e) {
@@ -293,7 +429,13 @@ for (const n of ['wind', 'ocean', 'stream']) {
 }
 backBtn.addEventListener('click', () => showMenu(''));
 // If the headset pauses audio while entering VR, start it again once the session is running.
-document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeSound(); });
+document.addEventListener('visibilitychange', () => { resumeSound(); });
+// Keep checking gently while a scene is active, in case the headset suspended the sound.
+setInterval(() => {
+  if (!wantedSound) return;
+  if (fallbackActive) { resumeSound(); return; }
+  if ((audioCtx && audioCtx.state !== 'running') || !webSource) resumeSound();
+}, 1000);
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -334,8 +476,8 @@ renderer.setAnimationLoop(() => {
 
 window.__wpj = { scene, camera, renderer, getVideo: () => video, getTexture: () => texture,
   creditOpacity,
-  getSound: () => currentSound ? soundPlayers[currentSound] : null,
-  state: () => ({ sound: currentSound, current, xr: renderer.xr.isPresenting, videoTime: video ? video.currentTime : null, paused: video ? video.paused : null, credit: creditMesh ? creditMesh.material.opacity : null, creditStart })
+  getSound: () => fallbackActive && wantedSound ? soundPlayers[wantedSound] : webSource,
+  state: () => ({ sound: wantedSound, soundEngine: fallbackActive ? 'html-audio' : (webSource ? 'web-audio' : null), audioContext: audioCtx ? audioCtx.state : null, current, xr: renderer.xr.isPresenting, videoTime: video ? video.currentTime : null, paused: video ? video.paused : null, credit: creditMesh ? creditMesh.material.opacity : null, creditStart })
 };
 </script>
 </body>
