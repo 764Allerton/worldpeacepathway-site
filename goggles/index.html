@@ -20,6 +20,15 @@
   #status { min-height: 30px; font-size: 20px; color: #f1d38a; }
   #back { display: none; position: fixed; left: 18px; bottom: 18px; z-index: 5; font-family: inherit; font-size: 18px; padding: 10px 18px; border-radius: 12px; border: 1px solid #d8b46a; background: rgba(7,13,34,0.75); color: #f7f1e4; }
   .hidden { display: none !important; }
+  #medpick { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 6px; max-width: 1500px; }
+  #medpick .medlabel { font-size: 24px; color: #f1d38a; letter-spacing: 0.04em; }
+  .medrow { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+  button.med { min-width: 92px; min-height: 64px; padding: 8px 18px; border-radius: 16px; border: 2px solid rgba(216,180,106,0.7); background: rgba(255,255,255,0.04); color: #f7f1e4; font-family: inherit; font-size: 24px; cursor: pointer; }
+  button.med small { display: block; font-size: 15px; color: #cfc6b2; margin-top: 2px; max-width: 190px; }
+  button.med.wide { min-width: 170px; }
+  button.med:focus, button.med:hover { background: rgba(216,180,106,0.18); outline: none; }
+  button.med.sel { background: rgba(216,180,106,0.38); border-color: #f1d38a; color: #fff8e6; }
+  #medchosen { font-size: 22px; color: #d9d3c5; min-height: 28px; }
 </style>
 </head>
 <body>
@@ -31,6 +40,12 @@
     <button class="scene" id="btn-wind">Wind<small>Autumn forest</small></button>
     <button class="scene" id="btn-ocean">Ocean<small>Calm sunset beach</small></button>
     <button class="scene" id="btn-stream">Mountain Stream<small>Dr. Zach's brook</small></button>
+  </div>
+  <div id="medpick">
+    <div class="medlabel">Meditation</div>
+    <div class="medrow" id="med-series"></div>
+    <div class="medrow" id="med-list"></div>
+    <div id="medchosen"></div>
   </div>
   <div id="status"></div>
 </div>
@@ -61,7 +76,7 @@ const SCENES = {
 // when the immersive VR session starts, on visibility changes, on context state changes, and on a
 // controller trigger (select) or grip (squeeze) press inside the scene.
 // The HTML Audio element from sound1 is kept only as a fallback if Web Audio cannot be used.
-const SOUND_VERSION = 'sound2';
+const SOUND_VERSION = 'sound3';
 const SOUNDS = {
   wind: './audio/wind-forest.m4a',
   ocean: './audio/ocean-waves.m4a',
@@ -140,6 +155,7 @@ function stopFallback() {
 }
 
 function stopSound() {
+  stopMeditation();
   soundToken++;
   wantedSound = null;
   stopWebSource();
@@ -188,7 +204,7 @@ function startFallback(name) {
   for (const k in soundPlayers) { if (k !== name) { try { soundPlayers[k].pause(); } catch (e) {} } }
   fallbackActive = true;
   a.loop = true;
-  a.volume = SOUND_VOLUME;
+  a.volume = sceneLevel();
   a.muted = false;
   const p = a.play(); if (p && p.catch) p.catch(() => {});
 }
@@ -222,6 +238,7 @@ function startSound(name) {
 
 // Resume the context and make sure the wanted sound is playing. Safe to call any time.
 function resumeSound() {
+  resumeMeditation();
   if (!wantedSound) return;
   const name = wantedSound;
   if (fallbackActive) {
@@ -233,6 +250,122 @@ function resumeSound() {
   if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); }
   if (webSource && webSourceName === name) return;
   if (soundBuffers[name]) { try { startWebSource(name); } catch (e) {} }
+}
+
+
+// sound3: optional guided meditation played over the scene sound.
+// The meditation streams from a hidden audio element routed through the same Web Audio context
+// (createMediaElementSource), so long files are never fully decoded into memory.
+const MEDITATION_BASE_NOTE = 'sound3';
+const MEDITATION_SERIES = [
+  { id: '01', number: 1, title: "Mind/Body Integration", meditations: [{ n: 1, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/001i.mp3' }, { n: 2, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/002i.mp3' }, { n: 3, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/003i.mp3' }, { n: 4, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/004i.mp3' }, { n: 5, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/005i.mp3' }] },
+  { id: '02', number: 2, title: "Emotional Intelligence #1", meditations: [{ n: 1, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/024i.mp3' }, { n: 2, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/025i.mp3' }, { n: 3, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/026i.mp3' }, { n: 4, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/027i.mp3' }, { n: 5, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/028i.mp3' }] },
+  { id: '03', number: 3, title: "Breathing Into Silence", meditations: [{ n: 1, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/038i.mp3' }, { n: 2, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/039i.mp3' }] },
+  { id: '04', number: 4, title: "Loving Kindness", meditations: [{ n: 1, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/040i.mp3' }, { n: 2, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/041i.mp3' }, { n: 3, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/042i.mp3' }, { n: 4, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/043i.mp3' }, { n: 5, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/044i.mp3' }] },
+  { id: '05', number: 5, title: "From Body to Being", meditations: [{ n: 1, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/060.mp3' }, { n: 2, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/061.mp3' }, { n: 3, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/062.mp3' }, { n: 4, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/063.mp3' }, { n: 5, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/064.mp3' }] },
+  { id: '06', number: 6, title: "Compassion", meditations: [{ n: 1, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/080i.mp3' }, { n: 2, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/081i.mp3' }, { n: 3, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/082i.mp3' }, { n: 4, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/083i.mp3' }, { n: 5, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/084i.mp3' }] },
+  { id: '07', number: 7, title: "Joy on Demand", meditations: [{ n: 1, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/100.mp3' }, { n: 2, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/101.mp3' }, { n: 3, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/102.mp3' }, { n: 4, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/103.mp3' }, { n: 5, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/104.mp3' }] },
+  { id: '08', number: 8, title: "Peace Now", meditations: [{ n: 1, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/120.mp3' }, { n: 2, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/121.mp3' }, { n: 3, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/122.mp3' }, { n: 4, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/123.mp3' }, { n: 5, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/124.mp3' }] },
+  { id: '09', number: 9, title: "Wisdom on Demand", meditations: [{ n: 1, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/140.mp3' }, { n: 2, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/141.mp3' }, { n: 3, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/142.mp3' }, { n: 4, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/143.mp3' }, { n: 5, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/144.mp3' }] },
+  { id: '10', number: 10, title: "Emotional Intelligence #2", meditations: [{ n: 1, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/160i.mp3' }, { n: 2, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/161i.mp3' }, { n: 3, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/162i.mp3' }, { n: 4, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/163i.mp3' }, { n: 5, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/164i.mp3' }] },
+  { id: '11', number: 11, title: "Loving Kindness & Compassion", meditations: [{ n: 1, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/180.mp3' }, { n: 2, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/181.mp3' }, { n: 3, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/182.mp3' }, { n: 4, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/183.mp3' }, { n: 5, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/184.mp3' }] },
+  { id: '12', number: 12, title: "Discover your Magnificence", meditations: [{ n: 1, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/200.mp3' }, { n: 2, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/201.mp3' }, { n: 3, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/202.mp3' }, { n: 4, url: 'https://wpj-media-292123551564.s3.us-east-1.amazonaws.com/audios/203.mp3' }] }
+];
+
+const SCENE_DUCK_VOLUME = 0.35;
+const MEDITATION_VOLUME = 1.0;
+let chosenMeditation = null;   // { series, n, url, label } or null
+let meditationEl = null, meditationNode = null, meditationGain = null;
+let meditationWanted = false;  // true while a meditation should be playing in the current scene
+let meditationRouted = false;  // true when the element is routed through Web Audio
+
+function sceneLevel() { return meditationWanted ? SCENE_DUCK_VOLUME : SOUND_VOLUME; }
+
+function applySceneLevel() {
+  const level = sceneLevel();
+  if (soundGain && audioCtx) {
+    try { soundGain.gain.setTargetAtTime(level, audioCtx.currentTime, 0.4); } catch (e) { soundGain.gain.value = level; }
+  }
+  for (const k in soundPlayers) { try { soundPlayers[k].volume = level; } catch (e) {} }
+}
+
+function ensureMeditationElement() {
+  if (meditationEl) return meditationEl;
+  const a = document.createElement('audio');
+  a.id = 'meditation-audio';
+  a.crossOrigin = 'anonymous';
+  a.preload = 'auto';
+  a.loop = false;
+  a.setAttribute('playsinline', '');
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  const revive = () => {
+    if (meditationWanted && a.paused && !a.ended && !(a.duration && a.currentTime >= a.duration - 0.3)) { const p = a.play(); if (p && p.catch) p.catch(() => {}); }
+  };
+  a.addEventListener('pause', revive);
+  a.addEventListener('suspend', revive);
+  a.addEventListener('ended', () => {
+    if (!meditationWanted) return;
+    meditationWanted = false;
+    applySceneLevel();
+  });
+  a.addEventListener('error', () => {
+    if (!meditationWanted) return;
+    meditationWanted = false;
+    applySceneLevel();
+  });
+  meditationEl = a;
+  return a;
+}
+
+function routeMeditation() {
+  const ctx = audioCtx, a = meditationEl;
+  if (!ctx || !a || meditationNode) return meditationRouted;
+  try {
+    meditationNode = ctx.createMediaElementSource(a);
+    meditationGain = ctx.createGain();
+    meditationGain.gain.value = MEDITATION_VOLUME;
+    meditationNode.connect(meditationGain);
+    meditationGain.connect(ctx.destination);
+    meditationRouted = true;
+  } catch (e) {
+    meditationNode = null;
+    meditationRouted = false;
+  }
+  return meditationRouted;
+}
+
+// Called inside the scene button click, right after startSound, so it shares the user gesture.
+function startMeditation() {
+  if (!chosenMeditation) return;
+  const a = ensureMeditationElement();
+  const ctx = ensureContext();
+  if (ctx) routeMeditation();
+  if (ctx && ctx.state !== 'running') { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); }
+  if (a.getAttribute('src') !== chosenMeditation.url) a.src = chosenMeditation.url;
+  try { a.currentTime = 0; } catch (e) {}
+  a.loop = false;
+  a.muted = false;
+  // If routed through Web Audio, the element's own volume stays at 1 and the gain sets the level.
+  a.volume = meditationRouted ? 1.0 : MEDITATION_VOLUME;
+  meditationWanted = true;
+  applySceneLevel();
+  const p = a.play();
+  if (p && p.catch) p.catch(() => {});
+}
+
+function resumeMeditation() {
+  if (!meditationWanted || !meditationEl) return;
+  const a = meditationEl;
+  if (a.paused && !a.ended) { const p = a.play(); if (p && p.catch) p.catch(() => {}); }
+}
+
+function stopMeditation() {
+  meditationWanted = false;
+  if (meditationEl) {
+    try { meditationEl.pause(); meditationEl.currentTime = 0; } catch (e) {}
+  }
+  applySceneLevel();
 }
 
 // Credit timing, seconds from the start of the scene: fade in, hold, fade out, then gone.
@@ -424,8 +557,55 @@ async function enterScene(name) {
   }
 }
 
+// Meditation picker on the menu: None (scene sound only), or a series and one of its first meditations.
+const medSeriesRow = document.getElementById('med-series');
+const medListRow = document.getElementById('med-list');
+const medChosenEl = document.getElementById('medchosen');
+let openSeries = null;
+
+function renderMeditationPicker() {
+  medSeriesRow.innerHTML = '';
+  const none = document.createElement('button');
+  none.className = 'med wide' + (chosenMeditation ? '' : ' sel');
+  none.id = 'med-none';
+  none.textContent = 'None';
+  none.addEventListener('click', () => { chosenMeditation = null; openSeries = null; renderMeditationPicker(); });
+  medSeriesRow.appendChild(none);
+  for (const s of MEDITATION_SERIES) {
+    const b = document.createElement('button');
+    const isSel = chosenMeditation && chosenMeditation.series === s.number;
+    b.className = 'med wide' + (isSel || (openSeries && openSeries.id === s.id) ? ' sel' : '');
+    b.dataset.series = s.id;
+    b.innerHTML = 'Series ' + s.number + '<small>' + s.title + '</small>';
+    b.addEventListener('click', () => { openSeries = s; renderMeditationPicker(); });
+    medSeriesRow.appendChild(b);
+  }
+  medListRow.innerHTML = '';
+  if (openSeries) {
+    for (const m of openSeries.meditations) {
+      const b = document.createElement('button');
+      const isSel = chosenMeditation && chosenMeditation.series === openSeries.number && chosenMeditation.n === m.n;
+      b.className = 'med' + (isSel ? ' sel' : '');
+      b.dataset.meditation = String(m.n);
+      b.textContent = 'Meditation ' + m.n;
+      const series = openSeries;
+      b.addEventListener('click', () => {
+        chosenMeditation = { series: series.number, n: m.n, url: m.url, label: 'Series ' + series.number + ', Meditation ' + m.n };
+        const a = ensureMeditationElement();
+        if (a.getAttribute('src') !== m.url) { a.src = m.url; try { a.load(); } catch (e) {} }
+        renderMeditationPicker();
+      });
+      medListRow.appendChild(b);
+    }
+  }
+  medChosenEl.textContent = chosenMeditation
+    ? chosenMeditation.label + ' will play over the scene sound.'
+    : (openSeries ? 'Choose a meditation from Series ' + openSeries.number + '.' : 'None: scene sound only.');
+}
+renderMeditationPicker();
+
 for (const n of ['wind', 'ocean', 'stream']) {
-  document.getElementById('btn-' + n).addEventListener('click', () => { startSound(n); enterScene(n); });
+  document.getElementById('btn-' + n).addEventListener('click', () => { startSound(n); startMeditation(); enterScene(n); });
 }
 backBtn.addEventListener('click', () => showMenu(''));
 // If the headset pauses audio while entering VR, start it again once the session is running.
@@ -435,6 +615,7 @@ setInterval(() => {
   if (!wantedSound) return;
   if (fallbackActive) { resumeSound(); return; }
   if ((audioCtx && audioCtx.state !== 'running') || !webSource) resumeSound();
+  else resumeMeditation();
 }, 1000);
 
 window.addEventListener('resize', () => {
@@ -477,7 +658,7 @@ renderer.setAnimationLoop(() => {
 window.__wpj = { scene, camera, renderer, getVideo: () => video, getTexture: () => texture,
   creditOpacity,
   getSound: () => fallbackActive && wantedSound ? soundPlayers[wantedSound] : webSource,
-  state: () => ({ sound: wantedSound, soundEngine: fallbackActive ? 'html-audio' : (webSource ? 'web-audio' : null), audioContext: audioCtx ? audioCtx.state : null, current, xr: renderer.xr.isPresenting, videoTime: video ? video.currentTime : null, paused: video ? video.paused : null, credit: creditMesh ? creditMesh.material.opacity : null, creditStart })
+  state: () => ({ meditation: chosenMeditation ? chosenMeditation.label : null, meditationPlaying: meditationWanted && meditationEl ? !meditationEl.paused : false, meditationTime: meditationEl ? meditationEl.currentTime : null, meditationRouted, sceneGain: soundGain ? soundGain.gain.value : null, sound: wantedSound, soundEngine: fallbackActive ? 'html-audio' : (webSource ? 'web-audio' : null), audioContext: audioCtx ? audioCtx.state : null, current, xr: renderer.xr.isPresenting, videoTime: video ? video.currentTime : null, paused: video ? video.paused : null, credit: creditMesh ? creditMesh.material.opacity : null, creditStart })
 };
 </script>
 </body>
