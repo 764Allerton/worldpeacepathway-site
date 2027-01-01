@@ -51,21 +51,21 @@
 </div>
 <button id="back">Back to scenes</button>
 <script type="module">
-import * as THREE from './vendor/three.module.js?v=stream2';
+import * as THREE from './vendor/three.module.js';
 
 const SCENES = {
   wind: {
-    src: './scenes/wind-valje-forest-sweden-360.mp4?v=stream2',
+    src: './scenes/wind-valje-forest-sweden-360.mp4',
     credit: 'Video: Relaxing Sounds & Video',
     kind: 'equirect360'
   },
   ocean: {
-    src: './scenes/ocean-texel-paal28-3d180.mp4?v=stream2',
+    src: './scenes/ocean-texel-paal28-3d180.mp4',
     credit: 'Video: Rossi Relaxation VR',
     kind: 'fisheye180sbs'
   },
   stream: {
-    src: './scenes/mountain-stream-360-v2.mp4?v=stream2',
+    src: './scenes/mountain-stream-360.mp4?v=sound1',
     credit: '',
     kind: 'equirect360'
   }
@@ -76,7 +76,7 @@ const SCENES = {
 // when the immersive VR session starts, on visibility changes, on context state changes, and on a
 // controller trigger (select) or grip (squeeze) press inside the scene.
 // The HTML Audio element from sound1 is kept only as a fallback if Web Audio cannot be used.
-const SOUND_VERSION = 'stream2';
+const SOUND_VERSION = 'sound3';
 const SOUNDS = {
   wind: './audio/wind-forest.m4a',
   ocean: './audio/ocean-waves.m4a',
